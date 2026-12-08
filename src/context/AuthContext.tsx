@@ -52,6 +52,22 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+async function parseApiJson(res: Response): Promise<Record<string, unknown>> {
+  const text = await res.text();
+  if (!text) {
+    throw new Error(
+      `Server returned an empty response (HTTP ${res.status}). Check Vercel Function logs & FIREBASE_ADMIN_* environment variables.`
+    );
+  }
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new Error(
+      `Server returned non-JSON response (HTTP ${res.status}). Check Vercel environment variables.`
+    );
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -71,11 +87,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         name: user.displayName || user.email?.split("@")[0] || "LPU Student",
       }),
     });
-    const data = await res.json();
+    const data = await parseApiJson(res);
     if (!res.ok) {
-      throw new Error(data.error || "Unable to load user profile.");
+      throw new Error(
+        (typeof data.error === "string" && data.error) ||
+          `Unable to load user profile (HTTP ${res.status}).`
+      );
     }
-    setProfile(data.profile);
+    setProfile(data.profile as UserProfile);
     return data.profile as UserProfile;
   }, []);
 
@@ -208,11 +227,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           phone: params.phone?.trim() || "",
         }),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok) {
-        throw new Error(data.error || "Registration failed.");
+        throw new Error(
+          (typeof data.error === "string" && data.error) ||
+            `Registration failed (HTTP ${res.status}).`
+        );
       }
-      setProfile(data.profile);
+      setProfile(data.profile as UserProfile);
       return data.profile as UserProfile;
     },
     []

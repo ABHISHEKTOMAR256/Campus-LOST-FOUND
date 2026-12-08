@@ -17,6 +17,12 @@ function cleanEnv(val?: string): string | undefined {
   return val.trim().replace(/^["']|["']$/g, "");
 }
 
+function normalizePrivateKey(raw?: string): string | undefined {
+  const cleaned = cleanEnv(raw);
+  if (!cleaned) return undefined;
+  return cleaned.replace(/\\n/g, "\n");
+}
+
 function initAdminApp(): App {
   if (adminApp) return adminApp;
   if (getApps().length > 0) {
@@ -28,7 +34,7 @@ function initAdminApp(): App {
     cleanEnv(process.env.FIREBASE_ADMIN_PROJECT_ID) ||
     cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID);
   const clientEmail = cleanEnv(process.env.FIREBASE_ADMIN_CLIENT_EMAIL);
-  const rawPrivateKey = cleanEnv(process.env.FIREBASE_ADMIN_PRIVATE_KEY);
+  const rawPrivateKey = normalizePrivateKey(process.env.FIREBASE_ADMIN_PRIVATE_KEY);
   const storageBucket = cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
 
   if (projectId && clientEmail && rawPrivateKey) {
@@ -36,7 +42,7 @@ function initAdminApp(): App {
       credential: cert({
         projectId,
         clientEmail,
-        privateKey: rawPrivateKey.replace(/\\n/g, "\n"),
+        privateKey: rawPrivateKey,
       }),
       storageBucket,
     });
