@@ -46,15 +46,15 @@ export async function PATCH(request: NextRequest) {
     };
     if (parsed.data.role) {
       updates.role = parsed.data.role;
-      await getAdminAuth().setCustomUserClaims(parsed.data.uid, {
-        role: parsed.data.role,
-      });
+      await getAdminAuth()
+        .setCustomUserClaims(parsed.data.uid, { role: parsed.data.role })
+        .catch(() => {});
     }
     if (typeof parsed.data.disabled === "boolean") {
       updates.disabled = parsed.data.disabled;
-      await getAdminAuth().updateUser(parsed.data.uid, {
-        disabled: parsed.data.disabled,
-      });
+      await getAdminAuth()
+        .updateUser(parsed.data.uid, { disabled: parsed.data.disabled })
+        .catch(() => {});
     }
 
     await ref.update(updates);

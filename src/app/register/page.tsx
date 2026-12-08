@@ -9,7 +9,7 @@ import { useToast } from "@/context/ToastContext";
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { registerStudent, firebaseConfigured } = useAuth();
+  const { registerStudent } = useAuth();
   const { showToast } = useToast();
 
   const [name, setName] = useState("");
@@ -139,7 +139,7 @@ export default function RegisterPage() {
 
           <button
             type="submit"
-            disabled={submitting || !firebaseConfigured}
+            disabled={submitting}
             className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-md bg-[#F58220] text-white text-sm font-semibold hover:bg-[#D96B0F] disabled:opacity-50 cursor-pointer"
           >
             {submitting ? "Creating..." : "Register"}

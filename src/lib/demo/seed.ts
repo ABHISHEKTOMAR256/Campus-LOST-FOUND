@@ -1,70 +1,39 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase/admin";
 import { PROTOTYPE_COLLECTION_POINTS_DEFAULT } from "@/lib/constants/lpu";
+import { DEMO_ACCOUNTS } from "@/lib/demo/accounts";
 
-export const DEMO_ACCOUNTS = [
-  {
-    key: "student_a",
-    email: "student.owner@lpu-demo.edu.in",
-    password: "DemoOwner@2026!",
-    name: "Aarav Sharma (Demo Student A - Owner)",
-    registrationNumber: "12304512",
-    department: "B.Tech CSE (INT335 Prototype)",
-    role: "student" as const,
-  },
-  {
-    key: "student_b",
-    email: "student.finder@lpu-demo.edu.in",
-    password: "DemoFinder@2026!",
-    name: "Priya Verma (Demo Student B - Finder)",
-    registrationNumber: "12308841",
-    department: "B.Tech ECE (INT335 Prototype)",
-    role: "student" as const,
-  },
-  {
-    key: "admin",
-    email: "admin.portal@lpu-demo.edu.in",
-    password: "DemoAdmin@2026!",
-    name: "Dr. Rajesh Kumar (Demo Portal Admin)",
-    registrationNumber: "EMP-DEMO-01",
-    department: "Campus Recovery Prototype Cell",
-    role: "admin" as const,
-  },
-  {
-    key: "security",
-    email: "security.desk@lpu-demo.edu.in",
-    password: "DemoSecurity@2026!",
-    name: "Vikram Singh (Demo Security Staff)",
-    registrationNumber: "SEC-DEMO-04",
-    department: "Prototype Collection Desk Staff",
-    role: "security" as const,
-  },
-];
+export { DEMO_ACCOUNTS };
 
 async function upsertDemoUser(account: (typeof DEMO_ACCOUNTS)[number]) {
-  const auth = getAdminAuth();
   const db = getAdminDb();
+  let uid = account.defaultUid;
 
-  let userRecord;
   try {
-    userRecord = await auth.getUserByEmail(account.email);
+    const auth = getAdminAuth();
+    let userRecord;
+    try {
+      userRecord = await auth.getUserByEmail(account.email);
+    } catch {
+      userRecord = await auth.createUser({
+        email: account.email,
+        password: account.password,
+        displayName: account.name,
+        emailVerified: true,
+      });
+    }
+    await auth.setCustomUserClaims(userRecord.uid, { role: account.role });
+    uid = userRecord.uid;
   } catch {
-    userRecord = await auth.createUser({
-      email: account.email,
-      password: account.password,
-      displayName: account.name,
-      emailVerified: true,
-    });
+    // Fallback to deterministic demo UID if Firebase Auth admin is skipped
   }
-
-  await auth.setCustomUserClaims(userRecord.uid, { role: account.role });
 
   await db
     .collection("users")
-    .doc(userRecord.uid)
+    .doc(uid)
     .set(
       {
-        uid: userRecord.uid,
+        uid,
         email: account.email,
         name: account.name,
         registrationNumber: account.registrationNumber,
@@ -78,7 +47,7 @@ async function upsertDemoUser(account: (typeof DEMO_ACCOUNTS)[number]) {
       { merge: true }
     );
 
-  return userRecord.uid;
+  return uid;
 }
 
 export async function seedDemoEnvironment(includeSampleRecords = true) {
@@ -89,7 +58,6 @@ export async function seedDemoEnvironment(includeSampleRecords = true) {
     createdUids[acc.key] = await upsertDemoUser(acc);
   }
 
-  // Seed prototype collection points
   for (const cp of PROTOTYPE_COLLECTION_POINTS_DEFAULT) {
     await db
       .collection("collection_points")
@@ -104,7 +72,6 @@ export async function seedDemoEnvironment(includeSampleRecords = true) {
       );
   }
 
-  // Seed default system settings
   await db
     .collection("system_settings")
     .doc("matching_thresholds")
@@ -124,7 +91,6 @@ export async function seedDemoEnvironment(includeSampleRecords = true) {
     const finderUid = createdUids.student_b!;
     const nowIso = new Date().toISOString();
 
-    // Sample active found item (without hardcoding any AI similarity score)
     await db
       .collection("found_items")
       .doc("demo-found-bottle-01")
@@ -174,7 +140,6 @@ export async function seedDemoEnvironment(includeSampleRecords = true) {
         { merge: true }
       );
 
-    // Sample open lost report ready for live AI matching during demo
     await db
       .collection("lost_reports")
       .doc("demo-lost-earphones-01")

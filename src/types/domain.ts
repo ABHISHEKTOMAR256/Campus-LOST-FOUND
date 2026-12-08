@@ -311,6 +311,13 @@ export interface SystemSettings {
   updatedAt?: string;
 }
 
+const ImageUrlOrDataSchema = z
+  .string()
+  .refine(
+    (v) => v.startsWith("https://") || v.startsWith("http://") || v.startsWith("data:image/"),
+    "Must be a valid image URL or data URI."
+  );
+
 export const CreateLostReportInputSchema = z.object({
   itemName: z.string().min(2).max(120),
   category: z.enum(ITEM_CATEGORIES),
@@ -324,7 +331,7 @@ export const CreateLostReportInputSchema = z.object({
   roomNumber: z.string().max(40).optional().default(""),
   lostDateTime: z.string().min(4).max(60),
   additionalInfo: z.string().max(800).optional().default(""),
-  photoUrls: z.array(z.string().url()).max(4).optional().default([]),
+  photoUrls: z.array(ImageUrlOrDataSchema).max(4).optional().default([]),
   aiConsentGiven: z.boolean().default(true),
 });
 
@@ -341,7 +348,7 @@ export const CreateFoundItemInputSchema = z.object({
   description: z.string().min(8).max(1500),
   sensitiveDetailsConcealed: z.string().max(600).optional().default(""),
   intendedDepositLocation: z.string().min(2).max(160),
-  photoUrls: z.array(z.string().url()).min(1).max(4),
+  photoUrls: z.array(ImageUrlOrDataSchema).min(1).max(4),
   aiConsentGiven: z.boolean().default(true),
   aiCharacteristics: ItemCharacteristicsSchema.nullable().optional(),
 });
@@ -356,7 +363,7 @@ export const CreateClaimInputSchema = z.object({
     accessories: z.string().max(300).optional().default(""),
     hiddenCharacteristics: z.string().max(600).optional().default(""),
     explanation: z.string().min(15).max(1500),
-    receiptUrl: z.string().url().optional().or(z.literal("")),
-    olderPhotoUrls: z.array(z.string().url()).max(3).optional().default([]),
+    receiptUrl: ImageUrlOrDataSchema.optional().or(z.literal("")),
+    olderPhotoUrls: z.array(ImageUrlOrDataSchema).max(3).optional().default([]),
   }),
 });

@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase/admin";
+import { verifySessionToken } from "@/lib/auth/session";
+import { getAdminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { serializeDoc } from "@/lib/firebase/serializers";
 import type { UserProfile, UserRole } from "@/types/domain";
 
@@ -26,33 +27,50 @@ export async function authenticateRequest(
     throw new AuthError("Missing or invalid Authorization header.", 401);
   }
 
-  const idToken = authHeader.slice("Bearer ".length).trim();
-  if (!idToken) {
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
     throw new AuthError("Empty authentication token.", 401);
   }
 
-  let decoded;
-  try {
-    decoded = await getAdminAuth().verifyIdToken(idToken);
-  } catch {
-    throw new AuthError("Invalid or expired authentication token.", 401);
+  const session = verifySessionToken(token);
+  if (!session) {
+    throw new AuthError("Invalid or expired session token. Please sign in again.", 401);
   }
 
-  const db = getAdminDb();
-  const userDoc = await db.collection("users").doc(decoded.uid).get();
+  const nowIso = new Date().toISOString();
+  let profile: UserProfile = {
+    uid: session.uid,
+    email: session.email,
+    name: session.name,
+    role: session.role,
+    registrationNumber: session.registrationNumber || "",
+    department: session.department || "",
+    isDemoAccount: Boolean(session.isDemoAccount),
+    disabled: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 
-  if (!userDoc.exists) {
-    throw new AuthError("User profile not registered in system.", 403);
-  }
-
-  const profile = serializeDoc<UserProfile>(userDoc.id, userDoc.data()!);
-  if (profile.disabled) {
-    throw new AuthError("Account has been disabled by an administrator.", 403);
+  if (isFirebaseAdminConfigured()) {
+    try {
+      const db = getAdminDb();
+      const userDoc = await db.collection("users").doc(session.uid).get();
+      if (userDoc.exists) {
+        const dbProfile = serializeDoc<UserProfile>(userDoc.id, userDoc.data()!);
+        if (dbProfile.disabled) {
+          throw new AuthError("Account has been disabled by an administrator.", 403);
+        }
+        profile = dbProfile;
+      }
+    } catch (err) {
+      if (err instanceof AuthError) throw err;
+      // Fallback to signed session claims if Firestore lookup is temporarily unavailable
+    }
   }
 
   return {
-    uid: decoded.uid,
-    email: decoded.email || profile.email,
+    uid: profile.uid,
+    email: profile.email,
     role: profile.role,
     profile,
   };

@@ -7,30 +7,16 @@ import React, {
   useEffect,
   useState,
 } from "react";
-import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  updateProfile,
-  type User,
-} from "firebase/auth";
-import {
-  collection,
-  limit,
-  onSnapshot,
-  query,
-  where,
-} from "firebase/firestore";
-import {
-  getFirebaseAuth,
-  getFirebaseDb,
-  isFirebaseClientConfigured,
-} from "@/lib/firebase/client";
 import type { AppNotification, UserProfile } from "@/types/domain";
 
+const SESSION_STORAGE_KEY = "lpu_lost_found_session_v1";
+
+interface StoredSession {
+  token: string;
+  profile: UserProfile;
+}
+
 interface AuthContextValue {
-  firebaseUser: User | null;
   profile: UserProfile | null;
   loading: boolean;
   firebaseConfigured: boolean;
@@ -55,146 +41,127 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 async function parseApiJson(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
   if (!text) {
-    throw new Error(
-      `Server returned an empty response (HTTP ${res.status}). Check Vercel Function logs & FIREBASE_ADMIN_* environment variables.`
-    );
+    throw new Error(`Server returned an empty response (HTTP ${res.status}).`);
   }
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {
-    throw new Error(
-      `Server returned non-JSON response (HTTP ${res.status}). Check Vercel environment variables.`
-    );
+    throw new Error(`Server returned non-JSON response (HTTP ${res.status}).`);
   }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [token, setToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const firebaseConfigured = isFirebaseClientConfigured();
 
-  const syncProfileFromBackend = useCallback(async (user: User): Promise<UserProfile> => {
-    const token = await user.getIdToken();
-    const res = await fetch("/api/auth/register", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        name: user.displayName || user.email?.split("@")[0] || "LPU Student",
-      }),
-    });
-    const data = await parseApiJson(res);
-    if (!res.ok) {
-      throw new Error(
-        (typeof data.error === "string" && data.error) ||
-          `Unable to load user profile (HTTP ${res.status}).`
+  const saveSession = useCallback((nextToken: string, nextProfile: UserProfile) => {
+    setToken(nextToken);
+    setProfile(nextProfile);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify({ token: nextToken, profile: nextProfile })
       );
     }
-    setProfile(data.profile as UserProfile);
-    return data.profile as UserProfile;
   }, []);
 
+  const clearSession = useCallback(() => {
+    setToken(null);
+    setProfile(null);
+    setNotifications([]);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  }, []);
+
+  // Restore session from localStorage on mount
   useEffect(() => {
-    if (!firebaseConfigured) {
+    if (typeof window === "undefined") {
       setLoading(false);
       return;
     }
 
-    const auth = getFirebaseAuth();
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (!user) {
-        setProfile(null);
-        setNotifications([]);
-        setLoading(false);
-        return;
-      }
-
-      try {
-        await syncProfileFromBackend(user);
-      } catch (err) {
-        console.warn("Profile sync failed:", err);
-        setProfile(null);
-      } finally {
-        setLoading(false);
-      }
-    });
-
-    return () => unsub();
-  }, [firebaseConfigured, syncProfileFromBackend]);
-
-  // Real-time Firestore listener for user's notifications
-  useEffect(() => {
-    if (!firebaseConfigured || !firebaseUser) {
-      setNotifications([]);
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) {
+      setLoading(false);
       return;
     }
 
     try {
-      const db = getFirebaseDb();
-      const q = query(
-        collection(db, "notifications"),
-        where("recipientUid", "==", firebaseUser.uid),
-        limit(50)
-      );
-
-      const unsub = onSnapshot(
-        q,
-        (snapshot) => {
-          const items: AppNotification[] = snapshot.docs.map((d) => {
-            const data = d.data();
-            const ts = data.createdAt?.toDate
-              ? data.createdAt.toDate().toISOString()
-              : new Date().toISOString();
-            return {
-              id: d.id,
-              recipientUid: String(data.recipientUid || ""),
-              title: String(data.title || ""),
-              message: String(data.message || ""),
-              type: data.type || "SYSTEM",
-              relatedComplaintId: data.relatedComplaintId || undefined,
-              relatedLostReportId: data.relatedLostReportId || undefined,
-              relatedFoundItemId: data.relatedFoundItemId || undefined,
-              relatedClaimId: data.relatedClaimId || undefined,
-              eventKey: String(data.eventKey || ""),
-              actionUrl: String(data.actionUrl || "/notifications"),
-              actionLabel: String(data.actionLabel || "View"),
-              read: Boolean(data.read),
-              createdAt: ts,
-            };
-          });
-          items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-          setNotifications(items.slice(0, 30));
-        },
-        (err) => {
-          console.warn("Realtime notification listener fallback:", err.message);
-        }
-      );
-
-      return () => unsub();
+      const parsed = JSON.parse(raw) as StoredSession;
+      if (parsed.token && parsed.profile) {
+        setToken(parsed.token);
+        setProfile(parsed.profile);
+      }
     } catch {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Poll notifications cleanly via authenticated API
+  useEffect(() => {
+    if (!token || !profile) {
+      setNotifications([]);
       return;
     }
-  }, [firebaseConfigured, firebaseUser]);
+
+    let cancelled = false;
+
+    const loadNotifications = async () => {
+      try {
+        const res = await fetch("/api/notifications", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { notifications?: AppNotification[] };
+        if (!cancelled && Array.isArray(data.notifications)) {
+          setNotifications(data.notifications);
+        }
+      } catch {
+        // Non-fatal background polling
+      }
+    };
+
+    void loadNotifications();
+    const timer = setInterval(loadNotifications, 15_000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [token, profile]);
 
   const getToken = useCallback(async () => {
-    if (!firebaseUser) {
+    if (!token) {
       throw new Error("Please sign in to continue.");
     }
-    return firebaseUser.getIdToken();
-  }, [firebaseUser]);
+    return token;
+  }, [token]);
 
   const loginWithEmail = useCallback(
     async (email: string, password: string) => {
-      const auth = getFirebaseAuth();
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      return syncProfileFromBackend(cred.user);
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = await parseApiJson(res);
+      if (!res.ok) {
+        throw new Error(
+          (typeof data.error === "string" && data.error) ||
+            `Sign in failed (HTTP ${res.status}).`
+        );
+      }
+      const nextToken = String(data.token);
+      const nextProfile = data.profile as UserProfile;
+      saveSession(nextToken, nextProfile);
+      return nextProfile;
     },
-    [syncProfileFromBackend]
+    [saveSession]
   );
 
   const registerStudent = useCallback(
@@ -206,21 +173,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       department: string;
       phone?: string;
     }) => {
-      const auth = getFirebaseAuth();
-      const cred = await createUserWithEmailAndPassword(
-        auth,
-        params.email.trim(),
-        params.password
-      );
-      await updateProfile(cred.user, { displayName: params.name.trim() });
-      const token = await cred.user.getIdToken(true);
       const res = await fetch("/api/auth/register", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          email: params.email.trim(),
+          password: params.password,
           name: params.name.trim(),
           registrationNumber: params.registrationNumber.trim(),
           department: params.department.trim(),
@@ -234,34 +192,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             `Registration failed (HTTP ${res.status}).`
         );
       }
-      setProfile(data.profile as UserProfile);
-      return data.profile as UserProfile;
+      const nextToken = String(data.token);
+      const nextProfile = data.profile as UserProfile;
+      saveSession(nextToken, nextProfile);
+      return nextProfile;
     },
-    []
+    [saveSession]
   );
 
   const logout = useCallback(async () => {
-    if (!firebaseConfigured) return;
-    const auth = getFirebaseAuth();
-    await signOut(auth);
-    setProfile(null);
-    setNotifications([]);
-  }, [firebaseConfigured]);
+    clearSession();
+  }, [clearSession]);
 
   const refreshProfile = useCallback(async () => {
-    if (!firebaseUser) return null;
-    return syncProfileFromBackend(firebaseUser);
-  }, [firebaseUser, syncProfileFromBackend]);
+    if (!token) return null;
+    const res = await fetch("/api/profile", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return profile;
+    const data = await parseApiJson(res);
+    if (data.profile) {
+      saveSession(token, data.profile as UserProfile);
+      return data.profile as UserProfile;
+    }
+    return profile;
+  }, [token, profile, saveSession]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
     <AuthContext.Provider
       value={{
-        firebaseUser,
         profile,
         loading,
-        firebaseConfigured,
+        firebaseConfigured: true,
         notifications,
         unreadCount,
         getToken,
