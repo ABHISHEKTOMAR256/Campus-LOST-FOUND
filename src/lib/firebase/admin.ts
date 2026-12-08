@@ -6,11 +6,16 @@ import {
   type App,
 } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from "firebase-admin/firestore";
 import { getStorage, type Storage } from "firebase-admin/storage";
 import { getMessaging, type Messaging } from "firebase-admin/messaging";
 
 let adminApp: App | null = null;
+let adminDb: Firestore | null = null;
 
 function cleanEnv(val?: string): string | undefined {
   if (!val) return undefined;
@@ -111,7 +116,14 @@ export function getAdminAuth(): Auth {
 }
 
 export function getAdminDb(): Firestore {
-  return getFirestore(initAdminApp());
+  if (adminDb) return adminDb;
+  const app = initAdminApp();
+  try {
+    adminDb = initializeFirestore(app, { preferRest: true });
+  } catch {
+    adminDb = getFirestore(app);
+  }
+  return adminDb;
 }
 
 export function getAdminStorage(): Storage {

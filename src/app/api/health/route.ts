@@ -19,6 +19,7 @@ export async function GET() {
 
   return Response.json({
     ok: true,
+    nodeVersion: process.version,
     service: "LPU Smart Lost & Found API",
     prototypeNotice: "Academic Project Prototype — Not an Official LPU Service",
     firebaseAdminConfigured: isFirebaseAdminConfigured(),
