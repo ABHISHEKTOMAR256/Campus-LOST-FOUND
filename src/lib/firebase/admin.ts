@@ -12,6 +12,11 @@ import { getMessaging, type Messaging } from "firebase-admin/messaging";
 
 let adminApp: App | null = null;
 
+function cleanEnv(val?: string): string | undefined {
+  if (!val) return undefined;
+  return val.trim().replace(/^["']|["']$/g, "");
+}
+
 function initAdminApp(): App {
   if (adminApp) return adminApp;
   if (getApps().length > 0) {
@@ -20,11 +25,11 @@ function initAdminApp(): App {
   }
 
   const projectId =
-    process.env.FIREBASE_ADMIN_PROJECT_ID ||
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
-  const rawPrivateKey = process.env.FIREBASE_ADMIN_PRIVATE_KEY;
-  const storageBucket = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+    cleanEnv(process.env.FIREBASE_ADMIN_PROJECT_ID) ||
+    cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID);
+  const clientEmail = cleanEnv(process.env.FIREBASE_ADMIN_CLIENT_EMAIL);
+  const rawPrivateKey = cleanEnv(process.env.FIREBASE_ADMIN_PRIVATE_KEY);
+  const storageBucket = cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
 
   if (projectId && clientEmail && rawPrivateKey) {
     adminApp = initializeApp({
