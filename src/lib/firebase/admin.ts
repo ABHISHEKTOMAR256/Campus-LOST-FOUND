@@ -30,12 +30,33 @@ function initAdminApp(): App {
     return adminApp;
   }
 
+  const storageBucket = cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
+  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+
+  if (serviceAccountJson) {
+    const parsed = JSON.parse(serviceAccountJson) as {
+      project_id?: string;
+      client_email?: string;
+      private_key?: string;
+    };
+    if (parsed.project_id && parsed.client_email && parsed.private_key) {
+      adminApp = initializeApp({
+        credential: cert({
+          projectId: parsed.project_id,
+          clientEmail: parsed.client_email,
+          privateKey: parsed.private_key.replace(/\\n/g, "\n"),
+        }),
+        storageBucket,
+      });
+      return adminApp;
+    }
+  }
+
   const projectId =
     cleanEnv(process.env.FIREBASE_ADMIN_PROJECT_ID) ||
     cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID);
   const clientEmail = cleanEnv(process.env.FIREBASE_ADMIN_CLIENT_EMAIL);
   const rawPrivateKey = normalizePrivateKey(process.env.FIREBASE_ADMIN_PRIVATE_KEY);
-  const storageBucket = cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
 
   if (projectId && clientEmail && rawPrivateKey) {
     adminApp = initializeApp({
@@ -76,9 +97,10 @@ function initAdminApp(): App {
 
 export function isFirebaseAdminConfigured(): boolean {
   return Boolean(
-    (process.env.FIREBASE_ADMIN_PROJECT_ID &&
-      process.env.FIREBASE_ADMIN_CLIENT_EMAIL &&
-      process.env.FIREBASE_ADMIN_PRIVATE_KEY) ||
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+      (process.env.FIREBASE_ADMIN_PROJECT_ID &&
+        process.env.FIREBASE_ADMIN_CLIENT_EMAIL &&
+        process.env.FIREBASE_ADMIN_PRIVATE_KEY) ||
       process.env.GOOGLE_APPLICATION_CREDENTIALS ||
       process.env.FIRESTORE_EMULATOR_HOST
   );
