@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+:root {
+  --lpu-orange: #f58220;
+  --lpu-orange-dark: #d96b0f;
+  --lpu-orange-soft: #fff5ec;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f5f6f8;
+  --text-primary: #212121;
+  --text-muted: #5f6368;
+  --border-subtle: #e2e5ea;
+}
+
+@theme inline {
+  --color-background: var(--bg-primary);
+  --color-foreground: var(--text-primary);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html,
+body {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-geist-sans), "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+/* Subtle ERP scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f3f5;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd2d9;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9aa5b1;
+}

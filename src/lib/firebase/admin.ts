@@ -1,0 +1,90 @@
+import {
+  cert,
+  getApps,
+  initializeApp,
+  applicationDefault,
+  type App,
+} from "firebase-admin/app";
+import { getAuth, type Auth } from "firebase-admin/auth";
+import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { getStorage, type Storage } from "firebase-admin/storage";
+import { getMessaging, type Messaging } from "firebase-admin/messaging";
+
+let adminApp: App | null = null;
+
+function initAdminApp(): App {
+  if (adminApp) return adminApp;
+  if (getApps().length > 0) {
+    adminApp = getApps()[0]!;
+    return adminApp;
+  }
+
+  const projectId =
+    process.env.FIREBASE_ADMIN_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  const rawPrivateKey = process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+  const storageBucket = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+
+  if (projectId && clientEmail && rawPrivateKey) {
+    adminApp = initializeApp({
+      credential: cert({
+        projectId,
+        clientEmail,
+        privateKey: rawPrivateKey.replace(/\\n/g, "\n"),
+      }),
+      storageBucket,
+    });
+    return adminApp;
+  }
+
+  if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+    adminApp = initializeApp({
+      credential: applicationDefault(),
+      projectId,
+      storageBucket,
+    });
+    return adminApp;
+  }
+
+  if (
+    process.env.FIRESTORE_EMULATOR_HOST ||
+    process.env.FIREBASE_AUTH_EMULATOR_HOST
+  ) {
+    adminApp = initializeApp({
+      projectId: projectId || "lpu-smart-lost-found-demo",
+      storageBucket: storageBucket || "lpu-smart-lost-found-demo.appspot.com",
+    });
+    return adminApp;
+  }
+
+  throw new Error(
+    "Firebase Admin SDK credentials are not configured. Set FIREBASE_ADMIN_PROJECT_ID, FIREBASE_ADMIN_CLIENT_EMAIL, and FIREBASE_ADMIN_PRIVATE_KEY (or GOOGLE_APPLICATION_CREDENTIALS) in .env.local."
+  );
+}
+
+export function isFirebaseAdminConfigured(): boolean {
+  return Boolean(
+    (process.env.FIREBASE_ADMIN_PROJECT_ID &&
+      process.env.FIREBASE_ADMIN_CLIENT_EMAIL &&
+      process.env.FIREBASE_ADMIN_PRIVATE_KEY) ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+      process.env.FIRESTORE_EMULATOR_HOST
+  );
+}
+
+export function getAdminAuth(): Auth {
+  return getAuth(initAdminApp());
+}
+
+export function getAdminDb(): Firestore {
+  return getFirestore(initAdminApp());
+}
+
+export function getAdminStorage(): Storage {
+  return getStorage(initAdminApp());
+}
+
+export function getAdminMessaging(): Messaging {
+  return getMessaging(initAdminApp());
+}

@@ -1,0 +1,59 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isValidEvidenceUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 8 * 1024 * 1024
+        && request.resource.contentType.matches('(image/(jpeg|jpg|png|webp)|application/pdf)');
+    }
+
+    // Publicly viewable found item thumbnails/photos (sensitive details excluded)
+    match /found-items/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidImageUpload();
+    }
+
+    // Lost report photos (readable by signed-in users via signed/download URL or owner/admin)
+    match /lost-reports/{uid}/{fileName} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.role == 'security'
+      );
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidImageUpload();
+    }
+
+    // Private ownership evidence (receipts, older photos) - strictly owner & admin/security
+    match /ownership-evidence/{uid}/{fileName} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.role == 'security'
+      );
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidEvidenceUpload();
+    }
+
+    // Profile avatars
+    match /avatars/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidImageUpload();
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

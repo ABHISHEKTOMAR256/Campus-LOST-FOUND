@@ -1,0 +1,721 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures
+    // for the "LPU Smart Lost & Found" application:
+    //
+    // 1. Collection: users
+    //    Document ID: {uid} (matches Firebase Auth UID)
+    //    Fields:
+    //      - uid: string (required, immutable, == uid)
+    //      - email: string (required, immutable, valid email, <= 254 chars)
+    //      - name: string (required, 1..100 chars)
+    //      - role: string (required, 'student' | 'admin' | 'security'; client create MUST be 'student')
+    //      - registrationNumber: string (optional, 0..32 chars)
+    //      - phone: string (optional, 0..20 chars)
+    //      - photoURL: string (optional, empty or valid http(s) URL <= 1000 chars)
+    //      - department: string (optional, 0..100 chars)
+    //      - fcmTokens: list<string> (optional, <= 10 items, each <= 512 chars)
+    //      - disabled: bool (optional, immutable by non-admin; != true on create)
+    //      - isDemoAccount: bool (optional, immutable; != true on client create)
+    //      - createdAt: timestamp (required, immutable)
+    //      - updatedAt: timestamp (required)
+    //
+    // 2. Collection: lost_reports
+    //    Document ID: {reportId}
+    //    Fields:
+    //      - reporterUid: string (required, immutable, == request.auth.uid on create)
+    //      - reporterName: string (optional, 0..100 chars)
+    //      - reporterEmail: string (optional, empty or valid email <= 254 chars)
+    //      - title: string (required, 1..150 chars)
+    //      - category: string (required, 1..60 chars)
+    //      - description: string (required, 1..2000 chars)
+    //      - brand: string (optional, 0..80 chars)
+    //      - color: string (optional, 0..50 chars)
+    //      - distinctiveMarks: string (optional, 0..1000 chars)
+    //      - lostLocation: string (required, 1..200 chars)
+    //      - lostDate: timestamp | string (optional, string <= 50 chars)
+    //      - lostTime: string (optional, 0..30 chars)
+    //      - imageUrls: list<string> (optional, <= 5 http(s) URLs <= 1000 chars each)
+    //      - tags: list<string> (optional, <= 10 strings <= 50 chars each)
+    //      - status: string (required, 'Complaint Submitted' on create)
+    //      - aiCharacteristics: map (server-only, <= 30 keys; forbidden on client create/student update)
+    //      - linkedClaimId: string (server-only, <= 128 chars; forbidden on client create/student update)
+    //      - cancelReason: string (optional, 0..500 chars)
+    //      - cancelledAt: timestamp (optional)
+    //      - createdAt: timestamp (required, immutable)
+    //      - updatedAt: timestamp (required)
+    //
+    // 3. Collection: found_items
+    //    Document ID: {itemId}
+    //    Fields:
+    //      - finderUid: string (required, immutable, == request.auth.uid on create)
+    //      - finderName: string (optional, 0..100 chars)
+    //      - title: string (required, 1..150 chars)
+    //      - category: string (required, 1..60 chars)
+    //      - description: string (required, 1..2000 chars)
+    //      - brand: string (optional, 0..80 chars)
+    //      - color: string (optional, 0..50 chars)
+    //      - foundLocation: string (required, 1..200 chars)
+    //      - foundDate: timestamp | string (optional, string <= 50 chars)
+    //      - foundTime: string (optional, 0..30 chars)
+    //      - imageUrls: list<string> (optional, <= 5 http(s) URLs <= 1000 chars each)
+    //      - tags: list<string> (optional, <= 10 strings <= 50 chars each)
+    //      - status: string (required, 'Available for Claim' on create)
+    //      - depositConfirmed: bool (required, false on create)
+    //      - depositedAtPointId: string (optional, <= 128 chars; admin/security/server only)
+    //      - activeClaimId: string (optional, <= 128 chars; admin/security/server only)
+    //      - aiCharacteristics: map (optional, <= 30 keys; admin/security/server only)
+    //      - createdAt: timestamp (required, immutable)
+    //      - updatedAt: timestamp (required)
+    //
+    //    Subcollection: found_items/{itemId}/private_details/{detailId}
+    //    Fields:
+    //      - finderUid: string (required, immutable)
+    //      - finderPhone: string (optional, 0..20 chars)
+    //      - finderEmail: string (optional, empty or valid email <= 254 chars)
+    //      - exactMarks: string (optional, 0..1000 chars)
+    //      - hiddenIdentifiers: string (optional, 0..1000 chars)
+    //      - serialNumber: string (optional, 0..100 chars)
+    //      - contentsDescription: string (optional, 0..1000 chars)
+    //      - securityNotes: string (optional, 0..1000 chars)
+    //      - createdAt: timestamp (required, immutable)
+    //      - updatedAt: timestamp (required)
+    //
+    // 4. Collection: ai_matches (server-managed; read-only for clients)
+    //    Document ID: {matchId}
+    //    Fields: lostReporterUid, foundFinderUid, lostReportId, foundItemId, similarityScore, ...
+    //
+    // 5. Collection: ownership_claims
+    //    Document ID: {claimId}
+    //    Fields:
+    //      - claimantUid: string (required, immutable, == request.auth.uid on create)
+    //      - claimantName: string (optional, 0..100 chars)
+    //      - claimantRegNo: string (optional, 0..32 chars)
+    //      - foundItemId: string (required, 1..128 chars)
+    //      - lostReportId: string (optional, 0..128 chars)
+    //      - evidence: string | list | map (optional, string <= 3000 chars, list <= 5 items, or map <= 15 keys)
+    //      - evidenceDescription: string (optional, 0..3000 chars)
+    //      - evidenceUrls: list<string> (optional, <= 5 http(s) URLs <= 1000 chars each)
+    //      - status: string (required, 'PENDING' on create)
+    //      - tokenUsed: bool (required, false on create)
+    //      - reviewedByUid: string (server-only, forbidden on client create)
+    //      - reviewedAt: timestamp (server-only, forbidden on client create)
+    //      - adminDecisionReason: string (server-only, forbidden on client create)
+    //      - assignedCollectionPointId: string (server-only, forbidden on client create)
+    //      - collectionTokenHash: string (server-only, forbidden on client create)
+    //      - aiEvidenceAssist: map (server-only, forbidden on client create)
+    //      - tokenExpiresAt: timestamp (server-only, forbidden on client create)
+    //      - tokenConsumedAt: timestamp (server-only, forbidden on client create)
+    //      - createdAt: timestamp (required, immutable)
+    //      - updatedAt: timestamp (required)
+    //
+    //    Subcollection: ownership_claims/{claimId}/private_token/{tokenId}
+    //    (server-managed; read-only for claimant and admin)
+    //
+    // 6. Collection: notifications
+    //    Document ID: {notificationId}
+    //    (server-created; recipient may only toggle boolean 'read' field)
+    //
+    // 7. Collection: collection_points
+    //    Document ID: {pointId}
+    //    Fields:
+    //      - name: string (required, 1..120 chars)
+    //      - code: string (optional, 0..30 chars)
+    //      - location: string (required, 1..200 chars)
+    //      - building: string (optional, 0..100 chars)
+    //      - timings: string (required, 1..150 chars)
+    //      - instructions: string (optional, 0..1000 chars)
+    //      - contactInfo: string (optional, 0..150 chars)
+    //      - isActive: bool (required)
+    //      - createdAt: timestamp (required, immutable)
+    //      - updatedAt: timestamp (required)
+    //
+    // 8. Collection: handover_records (server-managed atomic transactions; read-only for admin/security/claimant)
+    // 9. Collection: audit_logs (server-managed immutable trail; read-only for admin)
+    // 10. Collection: system_settings (server-managed; admin/security read all, auth users read 'matching_thresholds')
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (for user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Role lookup helper (checks users/{uid}.role and ensures account is not disabled)
+    function hasRole(roleName) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == roleName &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) != true;
+    }
+
+    function isAdmin() {
+      return hasRole('admin');
+    }
+
+    function isSecurity() {
+      return hasRole('security');
+    }
+
+    function isNotDisabled() {
+      return isAuthenticated() &&
+        (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) != true);
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length on a field in request.resource.data
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate optional string (if present, must be string within bounds)
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate URL format (must start with https:// or http://)
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 1000 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate list size
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    // Validate map size
+    function isValidMap(mapData, maxKeys) {
+      return mapData is map && mapData.keys().size() <= maxKeys;
+    }
+
+    // Deep inspection for up to 5 image URLs
+    function isValidUrlList(listVal) {
+      return isValidList(listVal, 5) &&
+        (listVal.size() < 1 || isValidUrl(listVal[0])) &&
+        (listVal.size() < 2 || isValidUrl(listVal[1])) &&
+        (listVal.size() < 3 || isValidUrl(listVal[2])) &&
+        (listVal.size() < 4 || isValidUrl(listVal[3])) &&
+        (listVal.size() < 5 || isValidUrl(listVal[4]));
+    }
+
+    // Deep inspection for up to 10 short tag strings
+    function isValidTagList(listVal) {
+      return isValidList(listVal, 10) &&
+        (listVal.size() < 1 || (listVal[0] is string && listVal[0].size() <= 50)) &&
+        (listVal.size() < 2 || (listVal[1] is string && listVal[1].size() <= 50)) &&
+        (listVal.size() < 3 || (listVal[2] is string && listVal[2].size() <= 50)) &&
+        (listVal.size() < 4 || (listVal[3] is string && listVal[3].size() <= 50)) &&
+        (listVal.size() < 5 || (listVal[4] is string && listVal[4].size() <= 50)) &&
+        (listVal.size() < 6 || (listVal[5] is string && listVal[5].size() <= 50)) &&
+        (listVal.size() < 7 || (listVal[6] is string && listVal[6].size() <= 50)) &&
+        (listVal.size() < 8 || (listVal[7] is string && listVal[7].size() <= 50)) &&
+        (listVal.size() < 9 || (listVal[8] is string && listVal[8].size() <= 50)) &&
+        (listVal.size() < 10 || (listVal[9] is string && listVal[9].size() <= 50));
+    }
+
+    // Deep inspection for up to 10 FCM token strings
+    function isValidFcmTokenList(listVal) {
+      return isValidList(listVal, 10) &&
+        (listVal.size() < 1 || (listVal[0] is string && listVal[0].size() > 0 && listVal[0].size() <= 512)) &&
+        (listVal.size() < 2 || (listVal[1] is string && listVal[1].size() > 0 && listVal[1].size() <= 512)) &&
+        (listVal.size() < 3 || (listVal[2] is string && listVal[2].size() > 0 && listVal[2].size() <= 512)) &&
+        (listVal.size() < 4 || (listVal[3] is string && listVal[3].size() > 0 && listVal[3].size() <= 512)) &&
+        (listVal.size() < 5 || (listVal[4] is string && listVal[4].size() > 0 && listVal[4].size() <= 512)) &&
+        (listVal.size() < 6 || (listVal[5] is string && listVal[5].size() > 0 && listVal[5].size() <= 512)) &&
+        (listVal.size() < 7 || (listVal[6] is string && listVal[6].size() > 0 && listVal[6].size() <= 512)) &&
+        (listVal.size() < 8 || (listVal[7] is string && listVal[7].size() > 0 && listVal[7].size() <= 512)) &&
+        (listVal.size() < 9 || (listVal[8] is string && listVal[8].size() > 0 && listVal[8].size() <= 512)) &&
+        (listVal.size() < 10 || (listVal[9] is string && listVal[9].size() > 0 && listVal[9].size() <= 512));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'email', 'name', 'role', 'createdAt', 'updatedAt']) &&
+        hasOnlyAllowedFields([
+          'uid', 'email', 'name', 'role', 'registrationNumber',
+          'phone', 'photoURL', 'department', 'fcmTokens',
+          'disabled', 'isDemoAccount', 'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('uid', 1, 128) &&
+        isValidEmail(data.email) &&
+        validStringLength('name', 1, 100) &&
+        data.role in ['student', 'admin', 'security'] &&
+        isValidOptionalString('registrationNumber', 0, 32) &&
+        isValidOptionalString('phone', 0, 20) &&
+        (!('photoURL' in data) || data.photoURL == '' || isValidUrl(data.photoURL)) &&
+        isValidOptionalString('department', 0, 100) &&
+        (!('fcmTokens' in data) || isValidFcmTokenList(data.fcmTokens)) &&
+        (!('disabled' in data) || data.disabled is bool) &&
+        (!('isDemoAccount' in data) || data.isDemoAccount is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLostReport(data) {
+      let validStatuses = [
+        'Complaint Submitted',
+        'Potential Match Found',
+        'Claim Submitted',
+        'Claim Approved',
+        'Successfully Returned',
+        'Complaint Cancelled',
+        'Closed'
+      ];
+      return hasRequiredFields([
+          'reporterUid', 'title', 'category', 'description',
+          'lostLocation', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'reporterUid', 'reporterName', 'reporterEmail', 'title', 'category',
+          'description', 'brand', 'color', 'distinctiveMarks', 'lostLocation',
+          'lostDate', 'lostTime', 'imageUrls', 'tags', 'status',
+          'aiCharacteristics', 'linkedClaimId', 'cancelReason', 'cancelledAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('reporterUid', 1, 128) &&
+        isValidOptionalString('reporterName', 0, 100) &&
+        (!('reporterEmail' in data) || data.reporterEmail == '' || isValidEmail(data.reporterEmail)) &&
+        validStringLength('title', 1, 150) &&
+        validStringLength('category', 1, 60) &&
+        validStringLength('description', 1, 2000) &&
+        isValidOptionalString('brand', 0, 80) &&
+        isValidOptionalString('color', 0, 50) &&
+        isValidOptionalString('distinctiveMarks', 0, 1000) &&
+        validStringLength('lostLocation', 1, 200) &&
+        (!('lostDate' in data) || data.lostDate is timestamp || (data.lostDate is string && data.lostDate.size() <= 50)) &&
+        isValidOptionalString('lostTime', 0, 30) &&
+        (!('imageUrls' in data) || isValidUrlList(data.imageUrls)) &&
+        (!('tags' in data) || isValidTagList(data.tags)) &&
+        data.status in validStatuses &&
+        (!('aiCharacteristics' in data) || isValidMap(data.aiCharacteristics, 30)) &&
+        isValidOptionalString('linkedClaimId', 0, 128) &&
+        isValidOptionalString('cancelReason', 0, 500) &&
+        (!('cancelledAt' in data) || data.cancelledAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFoundItem(data) {
+      let validStatuses = [
+        'Available for Claim',
+        'Claim Pending',
+        'Claim Approved',
+        'Handed Over',
+        'Returned',
+        'Archived',
+        'Disposed'
+      ];
+      return hasRequiredFields([
+          'finderUid', 'title', 'category', 'description',
+          'foundLocation', 'status', 'depositConfirmed', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'finderUid', 'finderName', 'title', 'category', 'description',
+          'brand', 'color', 'foundLocation', 'foundDate', 'foundTime',
+          'imageUrls', 'tags', 'status', 'depositConfirmed',
+          'depositedAtPointId', 'activeClaimId', 'aiCharacteristics',
+          'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('finderUid', 1, 128) &&
+        isValidOptionalString('finderName', 0, 100) &&
+        validStringLength('title', 1, 150) &&
+        validStringLength('category', 1, 60) &&
+        validStringLength('description', 1, 2000) &&
+        isValidOptionalString('brand', 0, 80) &&
+        isValidOptionalString('color', 0, 50) &&
+        validStringLength('foundLocation', 1, 200) &&
+        (!('foundDate' in data) || data.foundDate is timestamp || (data.foundDate is string && data.foundDate.size() <= 50)) &&
+        isValidOptionalString('foundTime', 0, 30) &&
+        (!('imageUrls' in data) || isValidUrlList(data.imageUrls)) &&
+        (!('tags' in data) || isValidTagList(data.tags)) &&
+        data.status in validStatuses &&
+        data.depositConfirmed is bool &&
+        isValidOptionalString('depositedAtPointId', 0, 128) &&
+        isValidOptionalString('activeClaimId', 0, 128) &&
+        (!('aiCharacteristics' in data) || isValidMap(data.aiCharacteristics, 30)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFoundItemPrivateDetails(data) {
+      return hasRequiredFields(['finderUid', 'createdAt', 'updatedAt']) &&
+        hasOnlyAllowedFields([
+          'finderUid', 'finderPhone', 'finderEmail', 'exactMarks',
+          'hiddenIdentifiers', 'serialNumber', 'contentsDescription',
+          'securityNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('finderUid', 1, 128) &&
+        isValidOptionalString('finderPhone', 0, 20) &&
+        (!('finderEmail' in data) || data.finderEmail == '' || isValidEmail(data.finderEmail)) &&
+        isValidOptionalString('exactMarks', 0, 1000) &&
+        isValidOptionalString('hiddenIdentifiers', 0, 1000) &&
+        isValidOptionalString('serialNumber', 0, 100) &&
+        isValidOptionalString('contentsDescription', 0, 1000) &&
+        isValidOptionalString('securityNotes', 0, 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOwnershipClaim(data) {
+      let validStatuses = [
+        'PENDING',
+        'ADDITIONAL_EVIDENCE_REQUIRED',
+        'APPROVED',
+        'REJECTED',
+        'COMPLETED',
+        'CANCELLED'
+      ];
+      return hasRequiredFields([
+          'claimantUid', 'foundItemId', 'status', 'tokenUsed', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'claimantUid', 'claimantName', 'claimantRegNo', 'foundItemId',
+          'lostReportId', 'evidence', 'evidenceDescription', 'evidenceUrls',
+          'status', 'tokenUsed', 'reviewedByUid', 'reviewedAt',
+          'adminDecisionReason', 'assignedCollectionPointId',
+          'collectionTokenHash', 'aiEvidenceAssist', 'tokenExpiresAt',
+          'tokenConsumedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('claimantUid', 1, 128) &&
+        isValidOptionalString('claimantName', 0, 100) &&
+        isValidOptionalString('claimantRegNo', 0, 32) &&
+        validStringLength('foundItemId', 1, 128) &&
+        isValidOptionalString('lostReportId', 0, 128) &&
+        (!('evidence' in data) ||
+         (data.evidence is string && data.evidence.size() <= 3000) ||
+         (data.evidence is list && data.evidence.size() <= 5 &&
+          (data.evidence.size() < 1 ||
+           (data.evidence[0] is string && data.evidence[0].size() <= 3000) ||
+           isValidMap(data.evidence[0], 15))) ||
+         isValidMap(data.evidence, 15)) &&
+        isValidOptionalString('evidenceDescription', 0, 3000) &&
+        (!('evidenceUrls' in data) || isValidUrlList(data.evidenceUrls)) &&
+        data.status in validStatuses &&
+        data.tokenUsed is bool &&
+        isValidOptionalString('reviewedByUid', 0, 128) &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
+        isValidOptionalString('adminDecisionReason', 0, 1000) &&
+        isValidOptionalString('assignedCollectionPointId', 0, 128) &&
+        isValidOptionalString('collectionTokenHash', 0, 256) &&
+        (!('aiEvidenceAssist' in data) || isValidMap(data.aiEvidenceAssist, 20)) &&
+        (!('tokenExpiresAt' in data) || data.tokenExpiresAt is timestamp) &&
+        (!('tokenConsumedAt' in data) || data.tokenConsumedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCollectionPoint(data) {
+      return hasRequiredFields(['name', 'location', 'timings', 'isActive', 'createdAt', 'updatedAt']) &&
+        hasOnlyAllowedFields([
+          'name', 'code', 'location', 'building', 'timings',
+          'instructions', 'contactInfo', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('name', 1, 120) &&
+        isValidOptionalString('code', 0, 30) &&
+        validStringLength('location', 1, 200) &&
+        isValidOptionalString('building', 0, 100) &&
+        validStringLength('timings', 1, 150) &&
+        isValidOptionalString('instructions', 0, 1000) &&
+        isValidOptionalString('contactInfo', 0, 150) &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. users/{uid}
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin() || isSecurity();
+
+      allow create: if isOwner(uid) &&
+        uidUnchanged() &&
+        request.resource.data.uid == uid &&
+        request.resource.data.role == 'student' &&
+        request.resource.data.get('disabled', false) != true &&
+        request.resource.data.get('isDemoAccount', false) != true &&
+        isValidUser(request.resource.data);
+
+      allow update: if isValidUser(request.resource.data) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'createdAt', 'isDemoAccount']) &&
+        (
+          (
+            isOwner(uid) &&
+            isNotDisabled() &&
+            request.resource.data.role == resource.data.role &&
+            areImmutableFieldsUnchanged(['role', 'disabled']) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'registrationNumber', 'phone', 'photoURL',
+              'department', 'fcmTokens', 'updatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. lost_reports/{reportId}
+    match /lost_reports/{reportId} {
+      allow read: if isAdmin() ||
+        isSecurity() ||
+        (isAuthenticated() && resource.data.reporterUid == request.auth.uid);
+
+      allow create: if isNotDisabled() &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'Complaint Submitted' &&
+        !request.resource.data.keys().hasAny(['aiCharacteristics', 'linkedClaimId']) &&
+        isValidLostReport(request.resource.data);
+
+      allow update: if isValidLostReport(request.resource.data) &&
+        areImmutableFieldsUnchanged(['reporterUid', 'createdAt']) &&
+        (
+          (
+            isNotDisabled() &&
+            resource.data.reporterUid == request.auth.uid &&
+            areImmutableFieldsUnchanged(['aiCharacteristics', 'linkedClaimId']) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'cancelReason', 'cancelledAt', 'updatedAt'
+            ]) &&
+            (
+              request.resource.data.status == resource.data.status ||
+              (
+                resource.data.status in [
+                  'Complaint Submitted',
+                  'Potential Match Found',
+                  'Claim Submitted'
+                ] &&
+                request.resource.data.status == 'Complaint Cancelled'
+              )
+            )
+          ) ||
+          isAdmin() ||
+          isSecurity()
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. found_items/{itemId} and private_details subcollection
+    match /found_items/{itemId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isNotDisabled() &&
+        request.resource.data.finderUid == request.auth.uid &&
+        request.resource.data.status == 'Available for Claim' &&
+        request.resource.data.depositConfirmed == false &&
+        !request.resource.data.keys().hasAny([
+          'activeClaimId', 'depositedAtPointId', 'aiCharacteristics'
+        ]) &&
+        isValidFoundItem(request.resource.data);
+
+      allow update: if (isAdmin() || isSecurity()) &&
+        isValidFoundItem(request.resource.data) &&
+        areImmutableFieldsUnchanged(['finderUid', 'createdAt']);
+
+      allow delete: if false;
+
+      match /private_details/{detailId} {
+        allow read: if isAdmin() ||
+          isSecurity() ||
+          (
+            isAuthenticated() &&
+            exists(/databases/$(database)/documents/found_items/$(itemId)) &&
+            get(/databases/$(database)/documents/found_items/$(itemId)).data.finderUid == request.auth.uid
+          );
+
+        allow create: if isValidFoundItemPrivateDetails(request.resource.data) &&
+          (
+            isAdmin() ||
+            isSecurity() ||
+            (
+              isNotDisabled() &&
+              request.resource.data.finderUid == request.auth.uid &&
+              exists(/databases/$(database)/documents/found_items/$(itemId)) &&
+              get(/databases/$(database)/documents/found_items/$(itemId)).data.finderUid == request.auth.uid
+            )
+          );
+
+        allow update: if (isAdmin() || isSecurity()) &&
+          isValidFoundItemPrivateDetails(request.resource.data) &&
+          areImmutableFieldsUnchanged(['finderUid', 'createdAt']);
+
+        allow delete: if false;
+      }
+    }
+
+    // 4. ai_matches/{matchId} (server Admin SDK writes only)
+    match /ai_matches/{matchId} {
+      allow read: if isAdmin() ||
+        isSecurity() ||
+        (
+          isAuthenticated() &&
+          (
+            resource.data.lostReporterUid == request.auth.uid ||
+            resource.data.foundFinderUid == request.auth.uid
+          )
+        );
+
+      allow write: if false;
+    }
+
+    // 5. ownership_claims/{claimId} and private_token subcollection
+    match /ownership_claims/{claimId} {
+      allow read: if isAdmin() ||
+        isSecurity() ||
+        (isAuthenticated() && resource.data.claimantUid == request.auth.uid);
+
+      allow create: if isNotDisabled() &&
+        request.resource.data.claimantUid == request.auth.uid &&
+        request.resource.data.status == 'PENDING' &&
+        request.resource.data.tokenUsed == false &&
+        !request.resource.data.keys().hasAny([
+          'reviewedByUid',
+          'reviewedAt',
+          'adminDecisionReason',
+          'assignedCollectionPointId',
+          'collectionTokenHash',
+          'aiEvidenceAssist',
+          'tokenExpiresAt',
+          'tokenConsumedAt'
+        ]) &&
+        isValidOwnershipClaim(request.resource.data);
+
+      // Client updates and deletes are locked; review/evidence/token mutations go via Admin SDK
+      allow update, delete: if false;
+
+      match /private_token/{tokenId} {
+        allow read: if isAdmin() ||
+          (
+            isAuthenticated() &&
+            exists(/databases/$(database)/documents/ownership_claims/$(claimId)) &&
+            get(/databases/$(database)/documents/ownership_claims/$(claimId)).data.claimantUid == request.auth.uid
+          );
+
+        allow write: if false;
+      }
+    }
+
+    // 6. notifications/{notificationId}
+    match /notifications/{notificationId} {
+      allow read: if isAdmin() ||
+        (isAuthenticated() && resource.data.recipientUid == request.auth.uid);
+
+      allow create: if false;
+
+      allow update: if isNotDisabled() &&
+        resource.data.recipientUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+        request.resource.data.read is bool;
+
+      allow delete: if false;
+    }
+
+    // 7. collection_points/{pointId}
+    match /collection_points/{pointId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+        isValidCollectionPoint(request.resource.data);
+
+      allow update: if isAdmin() &&
+        isValidCollectionPoint(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdAt']);
+
+      allow delete: if false;
+    }
+
+    // 8. handover_records/{recordId} (server Admin SDK atomic transactions only)
+    match /handover_records/{recordId} {
+      allow read: if isAdmin() ||
+        isSecurity() ||
+        (isAuthenticated() && resource.data.claimantUid == request.auth.uid);
+
+      allow write: if false;
+    }
+
+    // 9. audit_logs/{logId} (immutable server-only audit trail)
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // 10. system_settings/{settingId} (server Admin SDK / admin API writes only)
+    match /system_settings/{settingId} {
+      allow read: if isAdmin() ||
+        isSecurity() ||
+        (isAuthenticated() && settingId == 'matching_thresholds');
+
+      allow write: if false;
+    }
+
+    // Default deny fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
